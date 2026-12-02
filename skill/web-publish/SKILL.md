@@ -43,11 +43,13 @@ webpub check <folder> [--section S] [--name N]          # local checks only, not
 webpub publish <folder> --section S [--name N] [--title T] [--description D] [--dry-run]
 webpub unpublish <section>/<name> [--dry-run]           # takes the page down (moved to _archive)
 webpub list [--section S]                               # what is published, with links
+webpub cleanup [--dry-run]                              # leftovers of interrupted publishes (>7 days) → _archive
 ```
 
 Add `--json` for machine output. The name defaults to the folder name (transliterated, lowercase,
 `a-z0-9-`). Publishing the same section/name again **replaces** the page; the old version goes to
 `_archive`. The page appears on the site about a minute after `publish`.
+`publish` also moves `_staging` leftovers older than a week to `_archive` (nothing is ever deleted).
 
 ## Flow
 

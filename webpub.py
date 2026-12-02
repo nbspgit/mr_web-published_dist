@@ -5,6 +5,7 @@
     webpub unpublish <раздел>/<имя> [--dry-run]
     webpub list [--section S]
     webpub check <папка> [--section S] [--name N]
+    webpub cleanup [--dry-run]
     webpub --version
 
 Транспорт — обычный `gdrive` с диском `web` (`--scope web` зашит здесь, а не в подсказке модели).
@@ -33,12 +34,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 SITE = os.environ.get("WEBPUB_SITE", "https://workai-25.mr-group.ru").rstrip("/")
 SCOPE = "web"
 STAGING = "_staging"
 ARCHIVE = "_archive"
+STAGING_MAX_AGE = dt.timedelta(days=7)  # остатки прерванных публикаций старше — в _archive
 FOLDER_MIME = "application/vnd.google-apps.folder"
 
 # Разделы и кто их видит — так же, как server/caddy/Caddyfile и server/sync/sections.json
@@ -334,6 +336,45 @@ def build_meta(c: Check, title: str | None, description: str | None, author: str
 
 
 # ---------------------------------------------------------------------------
+# Уборка _staging
+# ---------------------------------------------------------------------------
+
+
+def parse_time(value: str | None) -> dt.datetime | None:
+    if not value:
+        return None
+    try:
+        t = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def stale_staging(layout: Layout, now: dt.datetime | None = None) -> list[Entry]:
+    """Папки в _staging старше недели: остатки прерванных публикаций (свежие не трогаем —
+    это может быть идущая сейчас публикация на другой машине). Время неизвестно — не трогаем."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    out = []
+    for e in ls(layout[STAGING]):
+        t = parse_time(e.modified_time)
+        if t is not None and now - t > STAGING_MAX_AGE:
+            out.append(e)
+    return out
+
+
+def cleanup_staging(layout: Layout, dry_run: bool = False) -> list[str]:
+    """Перенести старые остатки из _staging в _archive (удаления нет). Возвращает новые имена."""
+    moved = []
+    for e in stale_staging(layout):
+        new_name = f"staging-leftover--{e.name}"
+        if not dry_run:
+            gdrive("mv", e.file_id, layout[ARCHIVE])
+            gdrive("rename", e.file_id, new_name)
+        moved.append(new_name)
+    return moved
+
+
+# ---------------------------------------------------------------------------
 # Команды
 # ---------------------------------------------------------------------------
 
@@ -374,6 +415,11 @@ def cmd_publish(args: argparse.Namespace) -> dict[str, Any]:
     layout = Layout.load()
     existing = find_child(ls(layout[section]), name)
     result["replaces"] = bool(existing)
+    try:
+        result["staging_cleaned"] = cleanup_staging(layout, dry_run=args.dry_run)
+    except WebpubError as e:  # уборка не должна мешать публикации
+        result["staging_cleaned"] = []
+        say(f"warning: уборка _staging не удалась: {e.message}")
     if args.dry_run:
         result["dry_run"] = True
         return result
@@ -434,6 +480,13 @@ def cmd_unpublish(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
+def cmd_cleanup(args: argparse.Namespace) -> dict[str, Any]:
+    layout = Layout.load()
+    moved = cleanup_staging(layout, dry_run=args.dry_run)
+    return {"moved_to_archive": moved, "dry_run": args.dry_run,
+            "older_than_days": STAGING_MAX_AGE.days}
+
+
 def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
     layout = Layout.load()
     sections = [args.section] if args.section else list(SECTIONS)
@@ -459,6 +512,8 @@ def render_text(command: str, data: dict[str, Any]) -> str:
                  f"Видят: {data['visible_to']}",
                  (f"Файлов: {data['files']}, {data['size_mb']} МБ"
                   + ("; заменяет прежнюю версию (она уйдёт в _archive)" if data.get("replaces") else ""))]
+        if data.get("staging_cleaned"):
+            lines.append(f"Убрано из _staging в _archive (старше недели): {len(data['staging_cleaned'])}")
         return "\n".join(lines)
     if command == "unpublish":
         head = "Будет снято" if data.get("dry_run") else "Снято"
@@ -470,6 +525,12 @@ def render_text(command: str, data: dict[str, Any]) -> str:
             for it in items:
                 lines.append(f"  {it['url']}\t{(it['modified'] or '')[:16]}")
         return "\n".join(lines)
+    if command == "cleanup":
+        verb = "Будет перенесено" if data["dry_run"] else "Перенесено"
+        if not data["moved_to_archive"]:
+            return f"В _staging нет остатков старше {data['older_than_days']} дней"
+        return "\n".join([f"{verb} в _archive: {len(data['moved_to_archive'])}",
+                          *(f"  {n}" for n in data["moved_to_archive"])])
     if command == "check":
         status = "OK" if data["ok"] else "НЕ ГОТОВО"
         lines = [f"{status}: {data['folder']} — {data['files']} файлов, {data['size_mb']} МБ"]
@@ -508,12 +569,16 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("--section", choices=list(SECTIONS))
     pc.add_argument("--name")
 
-    for sp in (pp, pu, pl, pc):
+    pk = sub.add_parser("cleanup", help="перенести остатки прерванных публикаций из _staging в _archive")
+    pk.add_argument("--dry-run", action="store_true")
+
+    for sp in (pp, pu, pl, pc, pk):
         sp.add_argument("--json", action="store_true", help="машинный вывод")
     return p
 
 
-HANDLERS = {"publish": cmd_publish, "unpublish": cmd_unpublish, "list": cmd_list, "check": cmd_check}
+HANDLERS = {"publish": cmd_publish, "unpublish": cmd_unpublish, "list": cmd_list, "check": cmd_check,
+            "cleanup": cmd_cleanup}
 
 
 def main(argv: list[str] | None = None) -> int:
