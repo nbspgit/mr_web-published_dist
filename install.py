@@ -7,7 +7,7 @@
 ~/.claude/skills/web-publish → проверить, что gdrive установлен и диск `web` подключён.
 
 Файлы берутся из каталога рядом с этим скриптом (репозиторий mr_web-published_dist).
-Повторный запуск обновляет. Только стандартная библиотека, Python 3.10+, macOS и Windows.
+Повторный запуск обновляет; его же запускает `webpub self-update` из скачанного выпуска. Только стандартная библиотека, Python 3.10+, macOS и Windows.
 Секретов клиент не содержит: пишет на Drive через gdrive с входом пользователя.
 """
 
@@ -147,6 +147,22 @@ def python_for_launcher() -> str:
     return str(venv_py) if venv_py.exists() else sys.executable
 
 
+def write_if_changed(path: Path, text: str) -> bool:
+    """Записать файл, только если содержимое другое (байты как есть, без перевода строк).
+
+    Windows читает запущенный .cmd по строкам: если `webpub self-update` перезапишет webpub.cmd,
+    из которого запущен, cmd дочитает новый файл со старого места и сломает команду.
+    """
+    data = text.encode("utf-8")
+    try:
+        if path.read_bytes() == data:
+            return False
+    except OSError:
+        pass
+    path.write_bytes(data)
+    return True
+
+
 def install_files() -> None:
     src_script = HERE / "webpub.py"
     src_skill = HERE / "skill" / SKILL_NAME / "SKILL.md"
@@ -164,11 +180,11 @@ def install_files() -> None:
     py = python_for_launcher()
     if IS_WINDOWS:
         launcher = bdir / "webpub.cmd"
-        launcher.write_text(f'@"{py}" "{root / "webpub.py"}" %*\r\n', encoding="utf-8")
+        write_if_changed(launcher, f'@"{py}" "{root / "webpub.py"}" %*\r\n')
         add_windows_user_path(bdir)
     else:
         launcher = bdir / "webpub"
-        launcher.write_text(f'#!/bin/sh\nexec "{py}" "{root / "webpub.py"}" "$@"\n', encoding="utf-8")
+        write_if_changed(launcher, f'#!/bin/sh\nexec "{py}" "{root / "webpub.py"}" "$@"\n')
         launcher.chmod(0o755)
         if not _on_path(bdir):
             warn(f'{bdir} не в PATH. Добавьте в ~/.zshrc:  export PATH="$HOME/.local/bin:$PATH"')

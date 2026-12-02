@@ -6,7 +6,8 @@
 ## Условия
 
 - Установлен `gdrive` 0.7.0+ ([mr-gdrive-dist](https://github.com/nbspgit/mr-gdrive-dist)), выполнен вход,
-  подключён диск `web` (приходит с `gdrive self-update`).
+  подключён диск `web` (приходит с `gdrive self-update`). С gdrive 0.7.1 папка грузится одним параллельным
+  вызовом (300 файлов — около минуты), на 0.7.0 — по файлу (~2,5 с на файл).
 - Публикуют только участники MR.
 
 ## Установка и обновление
@@ -21,7 +22,10 @@ python install.py
 - ставит скилл в `~/.claude/skills/web-publish`;
 - проверяет, что `gdrive` видит диск `web`.
 
-Обновление — скачать свежую версию и запустить `python install.py` ещё раз. Удаление — `python install.py --uninstall`.
+Обновление — `webpub self-update` (с версии 0.3.0): скачивает выпуск отсюда, сверяет `SHA256SUMS` и
+запускает его `install.py`; `webpub self-update --check` только сообщает, есть ли новая версия.
+Можно и вручную: скачать свежую версию и запустить `python install.py` ещё раз.
+Удаление — `python install.py --uninstall`.
 
 ## Использование
 

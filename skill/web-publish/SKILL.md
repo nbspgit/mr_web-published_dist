@@ -44,12 +44,23 @@ webpub publish <folder> --section S [--name N] [--title T] [--description D] [--
 webpub unpublish <section>/<name> [--dry-run]           # takes the page down (moved to _archive)
 webpub list [--section S]                               # what is published, with links
 webpub cleanup [--dry-run]                              # leftovers of interrupted publishes (>7 days) → _archive
+webpub self-update --check                              # is there a newer webpub? (only --check is for you)
 ```
 
 Add `--json` for machine output. The name defaults to the folder name (transliterated, lowercase,
 `a-z0-9-`). Publishing the same section/name again **replaces** the page; the old version goes to
 `_archive`. The page appears on the site about a minute after `publish`.
 `publish` also moves `_staging` leftovers older than a week to `_archive` (nothing is ever deleted).
+
+Upload speed: with gdrive 0.7.1+ the folder goes in one parallel call (~300 small files in about a
+minute, gdrive prints progress); with older gdrive files go one by one (~2.5 s per file) — suggest
+`gdrive self-update` to the user if a publish with hundreds of files is slow.
+
+## Updating webpub
+
+`webpub self-update` downloads the new release, checks `SHA256SUMS` and runs its installer — it fetches
+and executes code, so **the user runs it, not you**. You may run `webpub self-update --check`; if it
+reports a newer version, tell the user and suggest `webpub self-update`.
 
 ## Flow
 

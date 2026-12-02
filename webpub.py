@@ -6,11 +6,13 @@
     webpub list [--section S]
     webpub check <папка> [--section S] [--name N]
     webpub cleanup [--dry-run]
+    webpub self-update [--check]
     webpub --version
 
 Транспорт — обычный `gdrive` с диском `web` (`--scope web` зашит здесь, а не в подсказке модели).
-Публикация: файлы грузятся в `_staging/<имя>--<время>`, старая версия уходит в `_archive`, новая
-переносится в раздел. Удаления нет: снятая или заменённая публикация лежит в `_archive`.
+Публикация: файлы грузятся в `_staging/<имя>--<время>` (gdrive 0.7.1+ — одним вызовом
+`upload --recursive`, старее — по файлу), старая версия уходит в `_archive`, новая переносится в
+раздел. Удаления нет: снятая или заменённая публикация лежит в `_archive`.
 Сервер забирает разделы раз в минуту; `_staging` и `_archive` на сайт не попадают.
 
 Только стандартная библиотека, Python 3.10+, macOS и Windows.
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -30,11 +33,13 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 SITE = os.environ.get("WEBPUB_SITE", "https://workai-25.mr-group.ru").rstrip("/")
 SCOPE = "web"
@@ -42,6 +47,10 @@ STAGING = "_staging"
 ARCHIVE = "_archive"
 STAGING_MAX_AGE = dt.timedelta(days=7)  # остатки прерванных публикаций старше — в _archive
 FOLDER_MIME = "application/vnd.google-apps.folder"
+MIN_BULK = (0, 7, 1)  # gdrive с `upload --recursive --files-from` (D42 в mr_gdrive)
+
+# Откуда self-update берёт выпуск. WEBPUB_DIST — другой адрес или локальная папка (тесты).
+DIST_URL = "https://raw.githubusercontent.com/nbspgit/mr_web-published_dist/main"
 
 # Разделы и кто их видит — так же, как server/caddy/Caddyfile и server/sync/sections.json
 SECTIONS: dict[str, str] = {
@@ -63,7 +72,7 @@ MAX_TOTAL = 500 * MB      # больше — отказ (сервер не бе�
 WARN_TOTAL = 200 * MB     # браузер у зрителя может открывать медленно
 WARN_DATA_FILE = 50 * MB  # один файл данных, который страница грузит целиком
 MAX_FILES = 2000
-WARN_FILES = 300          # gdrive грузит по одному файлу: сотни файлов — минуты
+WARN_FILES = 1000         # ~2 мин на gdrive 0.7.1+ (~8 файлов/с); со старым gdrive — ~40 мин
 
 JUNK_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 DATA_SUFFIXES = {".json", ".csv", ".tsv", ".parquet", ".arrow", ".txt"}
@@ -72,6 +81,8 @@ LOCAL_PATH_RE = re.compile(r"""(?:file://|["'(=]\s*/Users/|["'(=]\s*[A-Za-z]:\\)
 EXIT_OK = 0
 EXIT_USAGE = 2
 EXIT_NOTFOUND = 3
+EXIT_NETWORK = 7
+EXIT_DATA = 8
 
 TRANSLIT = dict(zip(
     "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
@@ -107,14 +118,18 @@ def gdrive_path() -> str:
 WRITE_COMMANDS = {"mkdir", "upload", "mv", "rename"}
 
 
-def gdrive(*args: str, scope: bool = True) -> Any:
-    """Вызвать gdrive с --json (и --scope web); вернуть data или бросить WebpubError с кодом gdrive."""
+def gdrive(*args: str, scope: bool = True, show_progress: bool = False) -> Any:
+    """Вызвать gdrive с --json (и --scope web); вернуть data или бросить WebpubError с кодом gdrive.
+
+    show_progress: stderr gdrive не перехватывается — пользователь видит ход долгой загрузки.
+    """
     cmd = [gdrive_path(), *args, "--json"]
     if scope:
         cmd += ["--scope", SCOPE]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", check=False)
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE,
+                              stderr=None if show_progress else subprocess.PIPE,
+                              text=True, encoding="utf-8", errors="replace", check=False)
     except OSError as e:
         raise WebpubError(70, f"не удалось запустить gdrive: {e}") from e
     obj: dict[str, Any] | None = None
@@ -131,7 +146,9 @@ def gdrive(*args: str, scope: bool = True) -> Any:
     message = data.get("error") if isinstance(data, dict) else None
     hint = data.get("hint") if isinstance(data, dict) else None
     if not message:
-        message = (proc.stderr.strip().splitlines() or ["нет ответа"])[-1]
+        message = ((proc.stderr or "").strip().splitlines() or ["нет ответа"])[-1]
+    if isinstance(data, dict) and "uploaded" in data:
+        message += f" (загружено файлов до сбоя: {data['uploaded']})"
     if code == 7 and args and args[0] in WRITE_COMMANDS:
         hint = ("запись могла примениться. Публикация безопасна для повтора: незаконченные загрузки "
                 "лежат в _staging и на сайт не попадают. Проверьте `webpub list` и повторите команду")
@@ -188,6 +205,26 @@ class Layout:
 
 def whoami() -> dict[str, Any]:
     return gdrive("whoami", scope=False) or {}
+
+
+def parse_version(text: str) -> tuple[int, ...] | None:
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", text)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def gdrive_version() -> tuple[int, ...] | None:
+    """Версия установленного gdrive; не узнали — None (тогда прежний путь по одному файлу)."""
+    try:
+        proc = subprocess.run([gdrive_path(), "--version"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", check=False, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return parse_version(proc.stdout + proc.stderr) if proc.returncode == 0 else None
+
+
+def bulk_upload_supported() -> bool:
+    version = gdrive_version()
+    return version is not None and version >= MIN_BULK
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +333,8 @@ def check_folder(root: Path) -> Check:
     if len(c.files) > MAX_FILES:
         c.errors.append(f"{len(c.files)} файлов — больше предела {MAX_FILES}")
     elif len(c.files) >= WARN_FILES:
-        c.warnings.append(f"{len(c.files)} файлов: загрузка займёт несколько минут (по файлу за раз)")
+        c.warnings.append(f"{len(c.files)} файлов: загрузка займёт около {len(c.files) // 8 // 60 + 1} мин "
+                          "(со старым gdrive — по файлу за раз, намного дольше)")
     index = root / "index.html"
     if index.is_file():
         try:
@@ -430,7 +468,69 @@ def cmd_publish(args: argparse.Namespace) -> dict[str, Any]:
     # 1. Загрузка в _staging/<имя>--<время>
     staging_name = f"{name}--{ts}"
     say(f"Загрузка {len(c.files) + 1} файлов в {STAGING}/{staging_name} …")
-    top = gdrive("mkdir", layout[STAGING], staging_name)["file_id"]
+    with tempfile.TemporaryDirectory() as tmp:
+        if bulk_upload_supported():
+            top = upload_bulk(c, layout[STAGING], staging_name, Path(tmp))
+        else:
+            top = upload_one_by_one(c, layout[STAGING], staging_name)
+        meta_file = Path(tmp) / "publish.json"  # build_meta() собирает его, в папке пользователя его нет
+        meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        # 2. publish.json и имя готовой версии — пока она ещё в _staging (на сайт не попадает).
+        #    Вызовы независимы: идут одновременно, каждый вызов gdrive — секунды.
+        gdrive_parallel(("upload", str(meta_file), top), ("rename", top, name))
+
+    # 3. Старая версия — в архив, новая — в раздел. Между двумя переносами — секунды.
+    if existing:
+        gdrive("mv", existing.file_id, layout[ARCHIVE])
+    calls: list[tuple[str, ...]] = [("mv", top, layout[section])]
+    if existing:  # имя архивной копии не влияет на сайт — не ждём его до переноса новой
+        calls.append(("rename", existing.file_id, f"{section}--{name}--{ts}"))
+    errors = gdrive_parallel(*calls, raise_from=1)
+    if errors:
+        warning = f"новая версия на месте, но архивная копия не переименована: {errors[0].message}"
+        result["warnings"] = [*c.warnings, warning]
+        say(f"warning: {result['warnings'][-1]}")
+    say("Готово. На сайте появится примерно через минуту.")
+    return result
+
+
+def gdrive_parallel(*calls: tuple[str, ...], raise_from: int | None = None) -> list[WebpubError]:
+    """Несколько независимых вызовов gdrive одновременно (у каждого свой процесс и токен).
+
+    Ошибка первых `raise_from` вызовов (по умолчанию — любого) бросается после завершения всех,
+    первая по порядку; ошибки остальных возвращаются списком — для них хватает предупреждения.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        futures = [pool.submit(gdrive, *call) for call in calls]
+    errors: list[tuple[int, WebpubError]] = []
+    for i, f in enumerate(futures):
+        err = f.exception()
+        if isinstance(err, WebpubError):
+            errors.append((i, err))
+        elif err is not None:
+            raise err
+    limit = len(calls) if raise_from is None else raise_from
+    fatal = [e for i, e in errors if i < limit]
+    if fatal:
+        raise fatal[0]
+    return [e for i, e in errors if i >= limit]
+
+
+def upload_bulk(c: Check, staging_id: str, staging_name: str, tmp: Path) -> str:
+    """gdrive 0.7.1+: вся папка одним вызовом, параллельно. Грузится ровно список Check.files —
+    мусор, ссылки и корневой publish.json в него не входят. Возвращает ID созданной папки."""
+    listing = tmp / "files.txt"
+    listing.write_text("".join(f"{rel.as_posix()}\n" for rel in c.files), encoding="utf-8")
+    data = gdrive("upload", str(c.root), staging_id, "--recursive", "--name", staging_name,
+                  "--files-from", str(listing), show_progress=True)
+    return data["folder_id"]
+
+
+def upload_one_by_one(c: Check, staging_id: str, staging_name: str) -> str:
+    """Старый gdrive: папки и файлы по одному вызову (~2,5 с на файл)."""
+    top = gdrive("mkdir", staging_id, staging_name)["file_id"]
     ids: dict[Path, str] = {Path("."): top}
     for d in c.dirs:
         ids[d] = gdrive("mkdir", ids[d.parent], d.name)["file_id"]
@@ -438,21 +538,7 @@ def cmd_publish(args: argparse.Namespace) -> dict[str, Any]:
         gdrive("upload", str(c.root / rel), ids[rel.parent])
         if i % 20 == 0:
             say(f"  {i}/{len(c.files)}")
-    with tempfile.TemporaryDirectory() as tmp:
-        meta_file = Path(tmp) / "publish.json"
-        meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-        gdrive("upload", str(meta_file), top)
-
-    # 2. Имя готовой версии — пока она ещё в _staging (на сайт не попадает)
-    gdrive("rename", top, name)
-    # 3. Старая версия — в архив, новая — в раздел. Между двумя переносами — секунды.
-    if existing:
-        gdrive("mv", existing.file_id, layout[ARCHIVE])
-    gdrive("mv", top, layout[section])
-    if existing:
-        gdrive("rename", existing.file_id, f"{section}--{name}--{ts}")
-    say("Готово. На сайте появится примерно через минуту.")
-    return result
+    return top
 
 
 def parse_target(target: str) -> tuple[str, str]:
@@ -485,6 +571,99 @@ def cmd_cleanup(args: argparse.Namespace) -> dict[str, Any]:
     moved = cleanup_staging(layout, dry_run=args.dry_run)
     return {"moved_to_archive": moved, "dry_run": args.dry_run,
             "older_than_days": STAGING_MAX_AGE.days}
+
+
+# ---------------------------------------------------------------------------
+# self-update
+# ---------------------------------------------------------------------------
+
+
+def dist_source() -> str:
+    return os.environ.get("WEBPUB_DIST", DIST_URL).rstrip("/\\")
+
+
+def fetch_dist_file(source: str, rel: str) -> bytes:
+    """Файл выпуска: raw-адрес GitHub (только urllib) или локальная папка (WEBPUB_DIST, тесты)."""
+    if not re.match(r"^https?://", source):
+        try:
+            return (Path(source) / rel).read_bytes()
+        except OSError as e:
+            raise WebpubError(EXIT_NETWORK, f"self-update: не прочитать {rel} в {source}: {e}") from e
+    url = f"{source}/{rel}"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            return resp.read()
+    except (urllib.error.URLError, OSError) as e:
+        raise WebpubError(EXIT_NETWORK, f"self-update: не удалось скачать {url}: {e}",
+                          "проверьте сеть (GitHub должен открываться) и повторите") from e
+
+
+def parse_sums(text: str) -> dict[str, str]:
+    sums: dict[str, str] = {}
+    for line in text.splitlines():
+        if line.strip():
+            digest, rel = line.split(maxsplit=1)
+            rel = rel.strip().lstrip("*")
+            if rel.startswith(("/", "\\")) or ".." in Path(rel).parts:
+                raise WebpubError(EXIT_DATA, f"self-update: странный путь в SHA256SUMS: {rel}")
+            sums[rel] = digest.lower()
+    return sums
+
+
+def download_release(dest: Path) -> tuple[str, list[str]]:
+    """Скачать выпуск в dest, сверить SHA256SUMS. Возвращает (версия выпуска, список файлов)."""
+    source = dist_source()
+    sums_raw = fetch_dist_file(source, "SHA256SUMS")
+    sums = parse_sums(sums_raw.decode("utf-8", errors="replace"))
+    for required in ("install.py", "webpub.py"):
+        if required not in sums:
+            raise WebpubError(EXIT_DATA, f"self-update: в SHA256SUMS выпуска нет {required}",
+                              "выпуск старого формата — обновитесь вручную: python install.py из mr_web-published_dist")
+    (dest / "SHA256SUMS").write_bytes(sums_raw)
+    for rel, digest in sums.items():
+        body = fetch_dist_file(source, rel)
+        if hashlib.sha256(body).hexdigest() != digest:
+            raise WebpubError(EXIT_DATA, f"self-update: {rel} не совпадает с SHA256SUMS — ничего не установлено",
+                              "если выпуск вышел только что, GitHub мог отдать смесь старых и новых файлов: "
+                              "повторите через 5 минут")
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
+    m = re.search(r'^VERSION = "([^"]+)"', (dest / "webpub.py").read_text(encoding="utf-8"), re.MULTILINE)
+    if not m:
+        raise WebpubError(EXIT_DATA, "self-update: в скачанном webpub.py нет VERSION")
+    return m.group(1), sorted(sums)
+
+
+def cmd_self_update(args: argparse.Namespace) -> dict[str, Any]:
+    """Скачать выпуск, сверить суммы и версию, запустить его install.py (ставит поверх и обновляет скилл).
+    Сбой сети или сумм — установленная версия не тронута: install.py запускается последним шагом."""
+    with tempfile.TemporaryDirectory(prefix="webpub-update-") as tmp:
+        available, files = download_release(Path(tmp))
+        have, new = parse_version(VERSION), parse_version(available)
+        newer = bool(have and new and new > have)
+        result: dict[str, Any] = {"installed": VERSION, "available": available,
+                                  "update_available": newer, "source": dist_source()}
+        if args.check or not newer:
+            result["updated"] = False
+            return result
+        say(f"Обновление webpub {VERSION} → {available} …")
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+        try:
+            proc = subprocess.run([sys.executable, str(Path(tmp) / "install.py")], cwd=tmp, env=env,
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  check=False)
+        except OSError as e:
+            raise WebpubError(70, f"self-update: не удалось запустить install.py: {e}") from e
+        for line in (proc.stdout + proc.stderr).splitlines():
+            say(line)
+        if proc.returncode != 0:
+            raise WebpubError(proc.returncode, f"self-update: install.py завершился с кодом {proc.returncode}",
+                              "см. сообщения установщика выше: файлы могли обновиться, "
+                              "но gdrive требует внимания (вход, диск web)")
+        result["updated"] = True
+        result["files"] = files
+        return result
 
 
 def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
@@ -531,6 +710,14 @@ def render_text(command: str, data: dict[str, Any]) -> str:
             return f"В _staging нет остатков старше {data['older_than_days']} дней"
         return "\n".join([f"{verb} в _archive: {len(data['moved_to_archive'])}",
                           *(f"  {n}" for n in data["moved_to_archive"])])
+    if command == "self-update":
+        if data["updated"]:
+            return f"webpub обновлён: {data['installed']} → {data['available']}. Новая версия — со следующего запуска"
+        if data["update_available"]:
+            return f"Есть новая версия: {data['available']} (установлена {data['installed']}). Обновить: webpub self-update"
+        if data["available"] == data["installed"]:
+            return f"Установлена последняя версия: {data['installed']}"
+        return f"Установлена {data['installed']}, в выпуске {data['available']} — обновлять нечего"
     if command == "check":
         status = "OK" if data["ok"] else "НЕ ГОТОВО"
         lines = [f"{status}: {data['folder']} — {data['files']} файлов, {data['size_mb']} МБ"]
@@ -572,13 +759,16 @@ def build_parser() -> argparse.ArgumentParser:
     pk = sub.add_parser("cleanup", help="перенести остатки прерванных публикаций из _staging в _archive")
     pk.add_argument("--dry-run", action="store_true")
 
-    for sp in (pp, pu, pl, pc, pk):
+    ps = sub.add_parser("self-update", help="обновить webpub и скилл из mr_web-published_dist")
+    ps.add_argument("--check", action="store_true", help="только сообщить, есть ли новая версия")
+
+    for sp in (pp, pu, pl, pc, pk, ps):
         sp.add_argument("--json", action="store_true", help="машинный вывод")
     return p
 
 
 HANDLERS = {"publish": cmd_publish, "unpublish": cmd_unpublish, "list": cmd_list, "check": cmd_check,
-            "cleanup": cmd_cleanup}
+            "cleanup": cmd_cleanup, "self-update": cmd_self_update}
 
 
 def main(argv: list[str] | None = None) -> int:
