@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """webpub — публикация папки с HTML на сайт Web-Published.
 
-    webpub publish <папка> --section all|mr|oom-mr|mi-mr|random [--name N] [--title T] [--description D] [--dry-run]
+    webpub publish <папка> --section <раздел> [--name N] [--title T] [--description D] [--dry-run]
     webpub unpublish <раздел>/<имя> [--dry-run]
     webpub list [--section S]
     webpub check <папка> [--section S] [--name N]
@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 SITE = os.environ.get("WEBPUB_SITE", "https://workai-25.mr-group.ru").rstrip("/")
 SCOPE = "web"
@@ -52,7 +52,8 @@ MIN_BULK = (0, 7, 1)  # gdrive с `upload --recursive --files-from` (D42 в mr_g
 # Откуда self-update берёт выпуск. WEBPUB_DIST — другой адрес или локальная папка (тесты).
 DIST_URL = "https://raw.githubusercontent.com/nbspgit/mr_web-published_dist/main"
 
-# Разделы и кто их видит — так же, как server/caddy/Caddyfile и server/sync/sections.json
+# Разделы и кто их видит.
+# sections:begin — сгенерировано tools/gen_sections.py из server/sync/sections.json — руками не править
 SECTIONS: dict[str, str] = {
     "all": "MR, OOM и MI",
     "mr": "только MR",
@@ -60,6 +61,7 @@ SECTIONS: dict[str, str] = {
     "mi-mr": "MI и MR",
     "random": "группа random и MR, только по прямой ссылке (в списках не показывается)",
 }
+# sections:end
 
 # Те же правила, что в server/sync/sync.py
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
