@@ -12,6 +12,8 @@
 
 ## Установка и обновление
 
+**На RDP (Windows) — пошагово: [INSTALL-windows.md](INSTALL-windows.md).**
+
 ```bash
 python install.py
 ```
