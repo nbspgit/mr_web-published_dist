@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 
 SITE = os.environ.get("WEBPUB_SITE", "https://workai-25.mr-group.ru").rstrip("/")
 SCOPE = "web"
@@ -702,7 +702,7 @@ def render_text(command: str, data: dict[str, Any]) -> str:
     if command == "list":
         lines = []
         for s, items in data["sections"].items():
-            lines.append(f"{s} ({SECTIONS[s]}): {len(items)}")
+            lines.append(f"{s}: {len(items)} — видят: {SECTIONS[s]}")
             for it in items:
                 lines.append(f"  {it['url']}\t{(it['modified'] or '')[:16]}")
         return "\n".join(lines)
