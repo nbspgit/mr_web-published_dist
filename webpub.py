@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 
 SITE = os.environ.get("WEBPUB_SITE", "https://workai-25.mr-group.ru").rstrip("/")
 SCOPE = "web"

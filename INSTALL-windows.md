@@ -4,59 +4,32 @@
 **https://workai-25.mr-group.ru**. Вы просите «опубликуй», Claude проверяет папку, загружает её и присылает ссылку.
 Открыть ссылку смогут только те группы, для которых вы публикуете.
 
-Займёт около 10 минут. Права администратора не нужны.
+Займёт около 5 минут. Права администратора не нужны.
 
 ## Что нужно заранее
 
 - Вы работаете **на RDP-сервере**. Google Drive пускает только с его адреса, с ноутбука напрямую не получится.
 - Вы сотрудник MR: публикуют только сотрудники MR.
-- Установлен **gdrive** и выполнен вход. На шаге 1 он обновляется до 0.7.2 и подключает диск `web`.
+- Установлен **gdrive** и выполнен вход. Если нет — поставьте по инструкции
+  [mr-gdrive-dist](https://github.com/nbspgit/mr-gdrive-dist) и вернитесь сюда.
 
 Все команды вводятся в **PowerShell**: «Пуск» → наберите `PowerShell` → Enter. Подойдёт и терминал в VS Code
 (Terminal → New Terminal). Копируйте команды целиком; вставить — Ctrl+V или правая кнопка мыши.
 
-## Шаг 1. Обновить gdrive и подключить диск web
-
-Если gdrive ещё не установлен (`gdrive` «не распознано как имя командлета»), поставьте его по инструкции
-[mr-gdrive-dist](https://github.com/nbspgit/mr-gdrive-dist) и вернитесь сюда.
+## Шаг 1. Запустить установщик
 
 ```powershell
-gdrive self-update
+irm https://raw.githubusercontent.com/nbspgit/mr_web-published_dist/main/install.py -OutFile $env:TEMP\webpub-install.py
+& "$env:LOCALAPPDATA\gdrive\venv\Scripts\python.exe" $env:TEMP\webpub-install.py
 ```
 
-На Windows новая версия ставится в фоне. **Подождите полминуты**, затем выполните:
+Первая строка скачивает установщик, вторая запускает его через Python, который поставил gdrive. Установщик сам
+скачивает остальные файлы с GitHub и сверяет их контрольные суммы. Если PowerShell пишет, что `python.exe`
+не найден, gdrive не установлен: поставьте его по инструкции [mr-gdrive-dist](https://github.com/nbspgit/mr-gdrive-dist).
 
-```powershell
-gdrive --version
-gdrive self-update
-gdrive drives
-```
-
-Второй `gdrive self-update` нужен, чтобы подключить диск `web`: при обновлении со старой версии первый вызов
-его не подключает. Если версия уже последняя, команда только сверит диски, это безопасно.
-
-Должно быть так: версия **0.7.2 или новее**, а в списке дисков есть строка `web  Web-Published`.
-
-| Что видите | Что сделать |
-|---|---|
-| версия всё ещё старая | подождите ещё минуту и проверьте `gdrive --version` снова. Не помогло — откройте новое окно PowerShell и повторите шаг 1 |
-| нет строки `web` или предупреждение `not connected, though in the package manifest: web` | `gdrive drives-update`: подключает диски напрямую, займёт до минуты. Затем снова `gdrive drives` |
-| просит войти или пишет «Reauthentication is needed» | `gdrive login`: откроется браузер, войдите рабочим аккаунтом. Затем `gdrive drives-update` |
-| `PERMISSION_DENIED` или код 5 | вы не на RDP-сервере: Drive пускает только с него |
-
-Команды gdrive из этого шага запускаете вы сами: Claude их не выполняет.
-
-## Шаг 2. Скачать и запустить установщик
-
-```powershell
-$ProgressPreference = 'SilentlyContinue'
-cd $env:TEMP
-Invoke-WebRequest https://github.com/nbspgit/mr_web-published_dist/archive/refs/heads/main.zip -OutFile webpub.zip
-Expand-Archive webpub.zip -DestinationPath webpub-install -Force
-python webpub-install\mr_web-published_dist-main\install.py
-```
-
-Если `python` не найден, в последней строке замените `python` на `py`.
+**Вопрос про диск web.** Если в gdrive не подключён диск `web`, через который идут публикации, установщик спросит:
+«Подключить сейчас (gdrive drives-update, до минуты)? [Y/n]». Нажмите **Enter**. gdrive подключит диск и
+покажет ход подключения.
 
 **Окно про сертификат.** Во время установки Windows покажет «Предупреждение системы безопасности» с вопросом
 «Установить этот сертификат?» для **Caddy Local Authority - 2026 ECC Root**. Нажмите **«Да»**.
@@ -67,6 +40,8 @@ python webpub-install\mr_web-published_dist-main\install.py
 Удачная установка заканчивается примерно так:
 
 ```
+Скачивание webpub из https://raw.githubusercontent.com/nbspgit/mr_web-published_dist/main
+Установка webpub
   ✓ Файлы совпадают с SHA256SUMS
   ✓ webpub.py → C:\Users\<вы>\AppData\Local\webpub
   ✓ Добавлено в пользовательский PATH: C:\Users\<вы>\AppData\Local\webpub\bin (откройте новый терминал)
@@ -78,10 +53,19 @@ python webpub-install\mr_web-published_dist-main\install.py
 Готово. Проверка:  webpub list
 ```
 
-Если в конце написано «webpub установлен, но публиковать пока нельзя», посмотрите строки со знаком ⚠ выше
-и таблицу в шаге 1.
+Если в конце написано «webpub установлен, но публиковать пока нельзя», посмотрите строки со знаком ⚠ выше:
 
-## Шаг 3. Перезапустить терминал, VS Code и браузер
+| Что видите | Что сделать |
+|---|---|
+| «gdrive: вход не выполнен» | `gdrive login`: откроется браузер, войдите рабочим аккаунтом. Затем повторите вторую строку шага 1 |
+| «gdrive … не знает о диске web» | `gdrive self-update`, подождите полминуты (на Windows обновление идёт в фоне) и повторите вторую строку шага 1 |
+| «Диск web так и не подключился» | пришлите вывод владельцу Web-Published |
+| «gdrive … устарел» | публиковать можно; при случае выполните `gdrive self-update` |
+| `PERMISSION_DENIED` или код 5 | вы не на RDP-сервере: Drive пускает только с него |
+
+Команды gdrive из этой таблицы запускаете вы сами: Claude их не выполняет.
+
+## Шаг 2. Перезапустить терминал, VS Code и браузер
 
 Новая команда, скилл и сертификат видны только в заново открытых программах:
 
@@ -89,7 +73,7 @@ python webpub-install\mr_web-published_dist-main\install.py
   новой вкладки терминала недостаточно;
 - закройте **все** окна браузера и откройте браузер снова.
 
-## Шаг 4. Проверить
+## Шаг 3. Проверить
 
 ```powershell
 webpub --version
@@ -135,23 +119,21 @@ webpub self-update
 
 | Что видите | Что сделать |
 |---|---|
-| `webpub` «не распознано как имя командлета» | откройте новое окно PowerShell или перезапустите VS Code целиком (шаг 3) |
-| `python` не найден | используйте `py` вместо `python` |
-| «gdrive не найден» | шаг 1 |
-| «В gdrive не подключён диск web» | шаг 1: `gdrive self-update`, при необходимости `gdrive drives-update` |
+| `webpub` «не распознано как имя командлета» | откройте новое окно PowerShell или перезапустите VS Code целиком (шаг 2) |
+| «В gdrive не подключён диск web» | повторите вторую строку шага 1 и ответьте Enter на вопрос про диск; не помогло — `gdrive drives-update` |
 | «вход не выполнен» | `gdrive login` |
 | `PERMISSION_DENIED` или код 5 | вы не на RDP-сервере: Drive пускает только с него |
-| «файл повреждён или изменён» | скачайте заново: шаг 2 целиком |
-| браузер пишет «Подключение не защищено» | закройте все окна браузера и откройте снова. Не помогло — повторите шаг 2 и нажмите «Да» в окне про сертификат. Firefox сертификат Windows не видит — откройте ссылку в Edge или Chrome |
+| «не совпадает с SHA256SUMS» | выпуск мог выйти только что: повторите шаг 1 через 5 минут |
+| «не удалось скачать …» | GitHub не открывается: проверьте сеть и повторите шаг 1 |
+| браузер пишет «Подключение не защищено» | закройте все окна браузера и откройте снова. Не помогло — повторите шаг 1 и нажмите «Да» в окне про сертификат. Firefox сертификат Windows не видит — откройте ссылку в Edge или Chrome |
 | сайт не открывается совсем | напишите владельцу Web-Published |
 | Claude не знает про публикацию | перезапустите VS Code. Скилл должен лежать в `%USERPROFILE%\.claude\skills\web-publish\SKILL.md` |
 
 ## Удаление
 
 ```powershell
-cd $env:TEMP
-python webpub-install\mr_web-published_dist-main\install.py --uninstall
+& "$env:LOCALAPPDATA\gdrive\venv\Scripts\python.exe" "$env:LOCALAPPDATA\webpub\install.py" --uninstall
 ```
 
-Если папки `webpub-install` уже нет, сначала выполните шаг 2 без последней строки. Удаление убирает команду,
-скилл и сертификат.
+Удаление убирает команду, скилл и сертификат. Если пишет, что файла `install.py` нет (webpub ставили до версии 0.3.4),
+выполните шаг 1, добавив в конец второй строки ` --uninstall`.

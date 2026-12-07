@@ -79,7 +79,8 @@ Exit codes come from gdrive where it is involved:
   in `_staging` and never reach the site.
 - `4`, `5`, `70` — sign-in, permissions or an internal error: tell the user, do not retry.
 - `gdrive не найден` or the `web` drive is missing — gdrive is not installed or not updated:
-  the user runs `gdrive self-update` (agents do not run it).
+  the user reruns the webpub installer (it offers to connect the `web` drive) or runs
+  `gdrive self-update` / `gdrive drives-update` (agents run none of these).
 
 Do not publish by calling gdrive on the `web` drive directly and do not move folders there by hand:
 `webpub` keeps the order that protects the live site.

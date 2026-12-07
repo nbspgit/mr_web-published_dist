@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """install.py — установка клиента публикации webpub и скилла web-publish.
 
-    python install.py [--uninstall]
+    python install.py [--uninstall | --no-cert | --remove-cert]
 
 Шаги: скопировать webpub.py в каталог установки → команда `webpub` в PATH → скилл в
-~/.claude/skills/web-publish → проверить, что gdrive установлен и диск `web` подключён.
+~/.claude/skills/web-publish → проверить, что gdrive установлен и диск `web` подключён
+(если не подключён и установщик запущен в терминале — предложить `gdrive drives-update`).
+
+Файлы берутся из каталога рядом с этим скриптом (репозиторий mr_web-published_dist). Если рядом их нет
+(скачан один install.py), установщик сам скачивает выпуск с GitHub во временную папку, сверяет SHA256SUMS
+и запускает скачанный install.py с теми же ключами. Копия install.py остаётся в каталоге установки:
+удаление — `python <каталог установки>/install.py --uninstall`.
 
 Пилотный сертификат: пока сервер отдаёт самоподписанный сертификат Caddy, установщик добавляет его корневой
 сертификат (pilot-ca.crt) в хранилище ТЕКУЩЕГО пользователя: без sudo и без прав администратора.
 `--no-cert` — не ставить, `--remove-cert` — только убрать. Когда сервер получит настоящий сертификат,
 выпуск с PILOT_CA_ACTIVE = False сам уберёт его у всех при `webpub self-update`.
 
-Файлы берутся из каталога рядом с этим скриптом (репозиторий mr_web-published_dist).
 Повторный запуск обновляет; его же запускает `webpub self-update` из скачанного выпуска. Только стандартная библиотека, Python 3.10+, macOS и Windows.
 Секретов клиент не содержит: пишет на Drive через gdrive с входом пользователя.
 """
@@ -28,12 +33,20 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 IS_WINDOWS = platform.system() == "Windows"
 IS_MAC = platform.system() == "Darwin"
 SKILL_NAME = "web-publish"
+
+# Откуда скачивать выпуск, если install.py запущен один (WEBPUB_DIST — локальная папка или адрес, для тестов)
+DIST_URL = "https://raw.githubusercontent.com/nbspgit/mr_web-published_dist/main"
+GDRIVE_MULTI_DRIVE = (0, 7, 0)  # с этой версии gdrive знает несколько дисков (диск web)
+GDRIVE_RECOMMENDED = (0, 7, 2)  # gdrive self-update подключает новые диски и без новой версии (D43)
 
 # Корневой сертификат пилота (Caddy Local Authority). Публичный, ключ только на сервере workai-25.
 # PILOT_CA_ACTIVE = False после перехода на настоящий сертификат: установщик уберёт его у пользователей.
@@ -117,6 +130,57 @@ def verify_sums() -> None:
         if actual != digest:
             fail(f"файл повреждён или изменён: {rel} — скачайте установщик заново")
     info("Файлы совпадают с SHA256SUMS")
+
+
+# ---------------------------------------------------------------------------
+# Запуск одного install.py: скачать выпуск и запустить его установщик
+# ---------------------------------------------------------------------------
+
+
+def dist_source() -> str:
+    return os.environ.get("WEBPUB_DIST", DIST_URL).rstrip("/\\")
+
+
+def fetch_dist_file(source: str, rel: str) -> bytes:
+    if not re.match(r"^https?://", source):
+        try:
+            return (Path(source) / rel).read_bytes()
+        except OSError as e:
+            fail(f"не прочитать {rel} в {source}: {e}")
+    url = f"{source}/{rel}"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            return resp.read()
+    except (urllib.error.URLError, OSError) as e:
+        fail(f"не удалось скачать {url}: {e}. Проверьте, что GitHub открывается, и повторите")
+    raise AssertionError  # fail() не возвращается
+
+
+def bootstrap(argv: list[str]) -> int:
+    """Рядом нет файлов выпуска: скачать их во временную папку, сверить SHA256SUMS, запустить скачанный install.py."""
+    source = dist_source()
+    print(f"Скачивание webpub из {source}", flush=True)
+    sums_raw = fetch_dist_file(source, "SHA256SUMS")
+    with tempfile.TemporaryDirectory(prefix="webpub-install-") as tmp:
+        dest = Path(tmp)
+        (dest / "SHA256SUMS").write_bytes(sums_raw)
+        for line in sums_raw.decode("utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            digest, rel = line.split(maxsplit=1)
+            rel = rel.strip().lstrip("*")
+            if rel.startswith(("/", "\\")) or ".." in Path(rel).parts:
+                fail(f"странный путь в SHA256SUMS: {rel}")
+            body = fetch_dist_file(source, rel)
+            if hashlib.sha256(body).hexdigest() != digest.lower():
+                fail(f"{rel} не совпадает с SHA256SUMS — ничего не установлено. "
+                     "Если выпуск вышел только что, повторите через 5 минут")
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(body)
+        if not (dest / "install.py").exists() or not (dest / "webpub.py").exists():
+            fail("в выпуске нет install.py или webpub.py")
+        return subprocess.run([sys.executable, str(dest / "install.py"), *argv], check=False).returncode
 
 
 # ---------------------------------------------------------------------------
@@ -210,6 +274,11 @@ def install_files() -> None:
     shutil.copy2(src_skill, sdir / "SKILL.md")
     info(f"Скилл → {sdir}")
 
+    # Копия установщика (и сертификата, чтобы его убрать): удаление без скачивания
+    for extra in (HERE / "install.py", PILOT_CA):
+        if extra.exists() and extra.resolve() != (root / extra.name).resolve():
+            shutil.copy2(extra, root / extra.name)
+
 
 # ---------------------------------------------------------------------------
 # Пилотный корневой сертификат (только для текущего пользователя, без прав администратора)
@@ -293,30 +362,87 @@ def setup_pilot_ca(remove_only: bool = False, skip: bool = False) -> None:
         info("Пилотный сертификат установлен: закройте браузер полностью и откройте снова (Firefox — отдельно)")
 
 
+def gdrive_whoami(gd: str) -> dict:
+    proc = subprocess.run([gd, "whoami", "--json"], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", check=False)
+    return json.loads(proc.stdout).get("data") or {}
+
+
+def gdrive_version(gd: str) -> tuple[int, ...] | None:
+    try:
+        proc = subprocess.run([gd, "--version"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", check=False)
+    except OSError:
+        return None
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", proc.stdout)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def run_drives_update(gd: str) -> int:
+    """Вывод gdrive идёт прямо в терминал: человек видит ход подключения."""
+    try:
+        return subprocess.run([gd, "drives-update"], check=False).returncode
+    except OSError as e:
+        warn(f"Не удалось запустить gdrive drives-update: {e}")
+        return 1
+
+
+def ask(question: str) -> bool:
+    """Вопрос только в терминале. Из `webpub self-update` (вывод перехвачен) и из агента — без вопроса, «нет»."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    try:
+        answer = input(f"  ? {question} [Y/n] ").strip().lower()
+    except EOFError:
+        return False
+    return answer in ("", "y", "yes", "д", "да")
+
+
+def _ver(v: tuple[int, ...]) -> str:
+    return ".".join(map(str, v))
+
+
 def check_gdrive() -> int:
     gd = find_gdrive()
     if not gd:
         warn("gdrive не найден. Сначала установите его (mr-gdrive-dist: python install.py)")
         return 1
     try:
-        proc = subprocess.run([gd, "whoami", "--json"], capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", check=False)
-        data = json.loads(proc.stdout).get("data") or {}
+        data = gdrive_whoami(gd)
     except (OSError, ValueError) as e:
         warn(f"Не удалось спросить gdrive whoami: {e}")
         return 1
+    if not data.get("logged_in"):
+        warn("gdrive: вход не выполнен — выполните  gdrive login  и запустите установщик ещё раз")
+        return 1
+    version = gdrive_version(gd)
     scopes = {s.get("name") for s in data.get("scopes") or []}
     if "web" not in scopes:
-        warn("В gdrive не подключён диск web. Обновите gdrive:  gdrive self-update")
-        return 1
+        if version is None or version < GDRIVE_MULTI_DRIVE:
+            shown = _ver(version) if version else "старой версии"
+            warn(f"gdrive {shown} не знает о диске web. Выполните  gdrive self-update, "
+                 "через полминуты запустите установщик ещё раз")
+            return 1
+        if not ask("В gdrive не подключён диск web. Подключить сейчас (gdrive drives-update, до минуты)?"):
+            warn("В gdrive не подключён диск web. Выполните  gdrive drives-update")
+            return 1
+        rc = run_drives_update(gd)
+        try:
+            scopes = {s.get("name") for s in gdrive_whoami(gd).get("scopes") or []}
+        except (OSError, ValueError):
+            scopes = set()
+        if "web" not in scopes:
+            warn(f"Диск web так и не подключился (gdrive drives-update, код {rc}). "
+                 "Пришлите вывод выше владельцу Web-Published")
+            return 1
     info("gdrive: диск web подключён")
-    if not data.get("logged_in"):
-        warn("gdrive: вход не выполнен — выполните  gdrive login")
-        return 1
+    if version is not None and version < GDRIVE_RECOMMENDED:
+        warn(f"gdrive {_ver(version)} устарел. Обновите:  gdrive self-update")
     return 0
 
 
 def uninstall() -> None:
+    setup_pilot_ca(remove_only=True)  # до удаления каталога: pilot-ca.crt может лежать в нём
     for p in (install_root(), skill_dir()):
         if p.exists():
             shutil.rmtree(p)
@@ -325,7 +451,6 @@ def uninstall() -> None:
     if launcher.exists():
         launcher.unlink()
         info(f"Удалено: {launcher}")
-    setup_pilot_ca(remove_only=True)
 
 
 def main() -> None:
@@ -337,6 +462,8 @@ def main() -> None:
     args = ap.parse_args()
     if sys.version_info < (3, 10):  # noqa: UP036 — установщик запускают и старым Python
         fail("нужен Python 3.10+")
+    if not (HERE / "webpub.py").exists():
+        sys.exit(bootstrap(sys.argv[1:]))
     if args.uninstall:
         uninstall()
         return

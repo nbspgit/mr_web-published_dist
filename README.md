@@ -5,20 +5,26 @@
 
 ## Условия
 
-- Установлен `gdrive` 0.7.0+ ([mr-gdrive-dist](https://github.com/nbspgit/mr-gdrive-dist)), выполнен вход,
-  подключён диск `web`: приходит с `gdrive self-update`; после обновления с 0.6.x — повторный `gdrive self-update`
-  (0.7.2+) или `gdrive drives-update`. С gdrive 0.7.1 папка грузится одним параллельным
-  вызовом (300 файлов — около минуты), на 0.7.0 — по файлу (~2,5 с на файл).
+- Установлен `gdrive` 0.7.0+ ([mr-gdrive-dist](https://github.com/nbspgit/mr-gdrive-dist)), выполнен вход.
+  Диск `web` установщик проверяет сам: если он не подключён, предлагает `gdrive drives-update`.
+  С gdrive 0.7.1 папка грузится одним параллельным вызовом (300 файлов — около минуты), на 0.7.0 — по файлу
+  (~2,5 с на файл).
 - Публикуют только участники MR.
 
 ## Установка и обновление
 
 **На RDP (Windows) — пошагово: [INSTALL-windows.md](INSTALL-windows.md).**
 
+Достаточно одного `install.py`: остальные файлы он скачивает сам. macOS:
+
 ```bash
-python install.py
+curl -fsSL https://raw.githubusercontent.com/nbspgit/mr_web-published_dist/main/install.py -o /tmp/webpub-install.py
+~/.local/share/gdrive/venv/bin/python /tmp/webpub-install.py
 ```
 
+Из клона этого репозитория — `python install.py`. Установщик:
+
+- если рядом нет остальных файлов — скачивает выпуск отсюда во временную папку и запускает его `install.py`;
 - проверяет файлы по `SHA256SUMS`;
 - кладёт `webpub.py` в `%LOCALAPPDATA%\webpub` (Windows) или `~/.local/share/webpub` (macOS);
 - добавляет команду `webpub` в PATH;
@@ -27,12 +33,13 @@ python install.py
   на macOS система попросит пароль, на Windows спросит «Установить этот сертификат?» — нажмите «Да». После этого
   закройте браузер полностью и откройте снова (Firefox использует своё хранилище, ему сертификат не ставится).
   Не нужен — `python install.py --no-cert`; убрать — `python install.py --remove-cert`;
-- проверяет, что `gdrive` видит диск `web`.
+- проверяет вход в `gdrive` и диск `web`; если диск не подключён, спрашивает и запускает `gdrive drives-update`;
+- оставляет свою копию в каталоге установки — для удаления.
 
 Обновление — `webpub self-update` (с версии 0.3.0): скачивает выпуск отсюда, сверяет `SHA256SUMS` и
 запускает его `install.py`; `webpub self-update --check` только сообщает, есть ли новая версия.
-Можно и вручную: скачать свежую версию и запустить `python install.py` ещё раз.
-Удаление — `python install.py --uninstall`.
+Можно и вручную: запустить установщик ещё раз.
+Удаление — `install.py --uninstall` из каталога установки (`%LOCALAPPDATA%\webpub` или `~/.local/share/webpub`).
 
 ## Использование
 
