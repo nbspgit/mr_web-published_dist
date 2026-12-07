@@ -68,7 +68,7 @@ reports a newer version, tell the user and suggest `webpub self-update`.
 2. If the section is not `mr` or the name already exists (`--dry-run` shows `replaces`), confirm with the user.
 3. `webpub publish …`.
 4. Tell the user: the link, who can open it, that it appears in about a minute, how to take it down
-   (`webpub unpublish S/N`). On the internal pilot the browser warns about the certificate — expected.
+   (`webpub unpublish S/N`). If the browser warns about the certificate (internal pilot), the user has not installed the pilot certificate yet: it comes with `webpub self-update` (the user runs it) or `python install.py`.
 
 ## Errors
 
