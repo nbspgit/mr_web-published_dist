@@ -433,7 +433,7 @@ def check_gdrive() -> int:
             scopes = set()
         if "web" not in scopes:
             warn(f"Диск web так и не подключился (gdrive drives-update, код {rc}). "
-                 "Пришлите вывод выше владельцу Web-Published")
+                 "Пришлите вывод выше владельцу Web Publisher")
             return 1
     info("gdrive: диск web подключён")
     if version is not None and version < GDRIVE_RECOMMENDED:

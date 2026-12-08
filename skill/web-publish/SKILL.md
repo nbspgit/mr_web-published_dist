@@ -1,6 +1,6 @@
 ---
 name: web-publish
-description: Publish an HTML page, report, dashboard or presentation to the internal site Web-Published (workai-25.mr-group.ru) with Google sign-in and access by Google groups, through the webpub command. Use when the user asks to publish a result, share it as a web page or link, put a report on the site, replace or take down a publication, or list what is published. Not for saving files to Shared Drive (that is the gdrive skill).
+description: Publish an HTML page, report, dashboard or presentation to the internal site Web Publisher (workai-25.mr-group.ru) with Google sign-in and access by Google groups, through the webpub command. Use when the user asks to publish a result, share it as a web page or link, put a report on the site, replace or take down a publication, or list what is published. Not for saving files to Shared Drive (that is the gdrive skill).
 ---
 
 # web-publish

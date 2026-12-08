@@ -1,7 +1,7 @@
 # mr_web-published_dist
 
 Установщик клиента публикации `webpub` и скилла `web-publish` для Claude Code.
-Публикует папку с `index.html` на внутренний сайт Web-Published с входом через Google.
+Публикует папку с `index.html` на внутренний сайт Web Publisher (workai-25.mr-group.ru) с входом через Google.
 
 ## Условия
 
