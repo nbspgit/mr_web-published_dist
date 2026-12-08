@@ -68,7 +68,11 @@ reports a newer version, tell the user and suggest `webpub self-update`.
 2. If the section is not `mr` or the name already exists (`--dry-run` shows `replaces`), confirm with the user.
 3. `webpub publish …`.
 4. Tell the user: the link, who can open it, that it appears in about a minute, how to take it down
-   (`webpub unpublish S/N`). If the browser warns about the certificate (internal pilot), the user has not installed the pilot certificate yet: it comes with `webpub self-update` (the user runs it) or `python install.py`.
+   (`webpub unpublish S/N`). Viewers who do not have webpub (everyone on ordinary laptops, OOM, MI)
+   get a browser certificate warning until they install the pilot certificate once: add this link for them —
+   https://github.com/nbspgit/mr_web-published_dist/tree/main/cert (one command on Windows or macOS, no admin rights, no Python).
+   If the user's own browser warns, they have not installed it yet: it comes with `webpub self-update`
+   (the user runs it) or `python install.py`.
 
 ## Errors
 

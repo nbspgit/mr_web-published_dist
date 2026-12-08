@@ -3,6 +3,9 @@
 Установщик клиента публикации `webpub` и скилла `web-publish` для Claude Code.
 Публикует папку с `index.html` на внутренний сайт Web Publisher (workai-25.mr-group.ru) с входом через Google.
 
+> **Только смотрите страницы и браузер пишет «Подключение не защищено»?** `webpub` ставить не нужно:
+> поставьте один сертификат одной командой — **[cert/](cert/)** (Windows и macOS, без прав администратора).
+
 ## Условия
 
 - Установлен `gdrive` 0.7.0+ ([mr-gdrive-dist](https://github.com/nbspgit/mr-gdrive-dist)), выполнен вход.
@@ -32,7 +35,8 @@ curl -fsSL https://raw.githubusercontent.com/nbspgit/mr_web-published_dist/main/
 - ставит пилотный корневой сертификат сайта (`pilot-ca.crt`) в хранилище **текущего пользователя**, без прав администратора:
   на macOS система попросит пароль, на Windows спросит «Установить этот сертификат?» — нажмите «Да». После этого
   закройте браузер полностью и откройте снова (Firefox использует своё хранилище, ему сертификат не ставится).
-  Не нужен — `python install.py --no-cert`; убрать — `python install.py --remove-cert`;
+  Не нужен — `python install.py --no-cert`; убрать — `python install.py --remove-cert`.
+  Тем, кто только смотрит страницы, — тот же сертификат без `webpub`: [cert/](cert/);
 - проверяет вход в `gdrive` и диск `web`; если диск не подключён, спрашивает и запускает `gdrive drives-update`;
 - оставляет свою копию в каталоге установки — для удаления.
 
