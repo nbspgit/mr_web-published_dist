@@ -9,7 +9,8 @@
     webpub self-update [--check]
     webpub --version
 
-Транспорт — обычный `gdrive` с диском `web` (`--scope web` зашит здесь, а не в подсказке модели).
+Транспорт — обычный `gdrive` с диском `webpub` (`--scope webpub` зашит здесь, а не в подсказке модели;
+gdrive до 0.8.0 называет этот диск `web` — тогда берётся старое имя, mr_gdrive D45).
 Публикация: файлы грузятся в `_staging/<имя>--<время>` (gdrive 0.7.1+ — одним вызовом
 `upload --recursive`, старее — по файлу), старая версия уходит в `_archive`, новая переносится в
 раздел. Удаления нет: снятая или заменённая публикация лежит в `_archive`.
@@ -39,10 +40,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-VERSION = "0.3.6"
+VERSION = "0.3.7"
 
 SITE = os.environ.get("WEBPUB_SITE", "https://workai-25.mr-group.ru").rstrip("/")
-SCOPE = "web"
+SCOPE = "webpub"
+LEGACY_SCOPE = "web"  # имя диска в gdrive до 0.8.0 (mr_gdrive D45)
+_scope = SCOPE  # переключается на LEGACY_SCOPE, если gdrive не знает нового имени
 STAGING = "_staging"
 ARCHIVE = "_archive"
 STAGING_MAX_AGE = dt.timedelta(days=7)  # остатки прерванных публикаций старше — в _archive
@@ -121,13 +124,26 @@ WRITE_COMMANDS = {"mkdir", "upload", "mv", "rename"}
 
 
 def gdrive(*args: str, scope: bool = True, show_progress: bool = False) -> Any:
-    """Вызвать gdrive с --json (и --scope web); вернуть data или бросить WebpubError с кодом gdrive.
+    """Вызвать gdrive с --json (и --scope webpub); вернуть data или бросить WebpubError с кодом gdrive.
 
     show_progress: stderr gdrive не перехватывается — пользователь видит ход долгой загрузки.
+    gdrive до 0.8.0 не знает имени `webpub` («scope not found», до какой-либо работы): тогда
+    вызов повторяется со старым именем `web`, и дальше в этом процессе используется оно.
     """
+    global _scope
+    try:
+        return _gdrive_call(args, _scope if scope else None, show_progress)
+    except WebpubError as e:
+        if not scope or _scope == LEGACY_SCOPE or f"scope not found: {SCOPE}" not in e.message:
+            raise
+    _scope = LEGACY_SCOPE
+    return _gdrive_call(args, _scope, show_progress)
+
+
+def _gdrive_call(args: tuple[str, ...], scope: str | None, show_progress: bool) -> Any:
     cmd = [gdrive_path(), *args, "--json"]
     if scope:
-        cmd += ["--scope", SCOPE]
+        cmd += ["--scope", scope]
     try:
         proc = subprocess.run(cmd, stdout=subprocess.PIPE,
                               stderr=None if show_progress else subprocess.PIPE,
@@ -188,7 +204,7 @@ def find_child(entries: list[Entry], name: str) -> Entry | None:
 
 @dataclass
 class Layout:
-    """Корневые папки диска web: разделы и служебные."""
+    """Корневые папки диска webpub: разделы и служебные."""
     folders: dict[str, str]
 
     @classmethod
@@ -662,7 +678,7 @@ def cmd_self_update(args: argparse.Namespace) -> dict[str, Any]:
         if proc.returncode != 0:
             raise WebpubError(proc.returncode, f"self-update: install.py завершился с кодом {proc.returncode}",
                               "см. сообщения установщика выше: файлы могли обновиться, "
-                              "но gdrive требует внимания (вход, диск web)")
+                              "но gdrive требует внимания (вход, диск webpub)")
         result["updated"] = True
         result["files"] = files
         return result

@@ -31,7 +31,7 @@ irm https://raw.githubusercontent.com/nbspgit/mr_web-published_dist/main/install
 скачивает остальные файлы с GitHub и сверяет их контрольные суммы. Если PowerShell пишет, что `python.exe`
 не найден, gdrive не установлен: поставьте его по инструкции [mr-gdrive-dist](https://github.com/nbspgit/mr-gdrive-dist).
 
-**Вопрос про диск web.** Если в gdrive не подключён диск `web`, через который идут публикации, установщик спросит:
+**Вопрос про диск webpub.** Если в gdrive не подключён диск `webpub`, через который идут публикации, установщик спросит:
 «Подключить сейчас (gdrive drives-update, до минуты)? [Y/n]». Нажмите **Enter**. gdrive подключит диск и
 покажет ход подключения.
 
@@ -53,7 +53,7 @@ irm https://raw.githubusercontent.com/nbspgit/mr_web-published_dist/main/install
   ✓ Команда: C:\Users\<вы>\AppData\Local\webpub\bin\webpub.cmd
   ✓ Скилл → C:\Users\<вы>\.claude\skills\web-publish
   ✓ Пилотный сертификат установлен: закройте браузер полностью и откройте снова (Firefox — отдельно)
-  ✓ gdrive: диск web подключён
+  ✓ gdrive: диск webpub подключён
 
 Готово. Проверка:  webpub list
 ```
@@ -125,7 +125,7 @@ webpub self-update
 | Что видите | Что сделать |
 |---|---|
 | `webpub` «не распознано как имя командлета» | откройте новое окно PowerShell или перезапустите VS Code целиком (шаг 2) |
-| «В gdrive не подключён диск web» | повторите вторую строку шага 1 и ответьте Enter на вопрос про диск; не помогло — `gdrive drives-update` |
+| «В gdrive не подключён диск webpub» | повторите вторую строку шага 1 и ответьте Enter на вопрос про диск; не помогло — `gdrive drives-update` |
 | «вход не выполнен» | `gdrive login` |
 | `PERMISSION_DENIED` или код 5 | вы не на RDP-сервере: Drive пускает только с него |
 | «не совпадает с SHA256SUMS» | выпуск мог выйти только что: повторите шаг 1 через 5 минут |

@@ -4,7 +4,7 @@
     python install.py [--uninstall | --no-cert | --remove-cert]
 
 Шаги: скопировать webpub.py в каталог установки → команда `webpub` в PATH → скилл в
-~/.claude/skills/web-publish → проверить, что gdrive установлен и диск `web` подключён
+~/.claude/skills/web-publish → проверить, что gdrive установлен и диск `webpub` подключён
 (если не подключён и установщик запущен в терминале — предложить `gdrive drives-update`).
 
 Файлы берутся из каталога рядом с этим скриптом (репозиторий mr_web-published_dist). Если рядом их нет
@@ -45,7 +45,9 @@ SKILL_NAME = "web-publish"
 
 # Откуда скачивать выпуск, если install.py запущен один (WEBPUB_DIST — локальная папка или адрес, для тестов)
 DIST_URL = "https://raw.githubusercontent.com/nbspgit/mr_web-published_dist/main"
-GDRIVE_MULTI_DRIVE = (0, 7, 0)  # с этой версии gdrive знает несколько дисков (диск web)
+GDRIVE_MULTI_DRIVE = (0, 7, 0)  # с этой версии gdrive знает несколько дисков (диск webpub)
+# Имя диска публикаций в gdrive: `webpub` с 0.8.0, `web` раньше (mr_gdrive D45) — годится любое.
+SCOPE_NAMES = ("webpub", "web")
 GDRIVE_RECOMMENDED = (0, 7, 2)  # gdrive self-update подключает новые диски и без новой версии (D43)
 
 # Корневой сертификат пилота (Caddy Local Authority). Публичный, ключ только на сервере workai-25.
@@ -417,25 +419,25 @@ def check_gdrive() -> int:
         return 1
     version = gdrive_version(gd)
     scopes = {s.get("name") for s in data.get("scopes") or []}
-    if "web" not in scopes:
+    if not scopes & set(SCOPE_NAMES):
         if version is None or version < GDRIVE_MULTI_DRIVE:
             shown = _ver(version) if version else "старой версии"
-            warn(f"gdrive {shown} не знает о диске web. Выполните  gdrive self-update, "
+            warn(f"gdrive {shown} не знает о диске webpub. Выполните  gdrive self-update, "
                  "через полминуты запустите установщик ещё раз")
             return 1
-        if not ask("В gdrive не подключён диск web. Подключить сейчас (gdrive drives-update, до минуты)?"):
-            warn("В gdrive не подключён диск web. Выполните  gdrive drives-update")
+        if not ask("В gdrive не подключён диск webpub. Подключить сейчас (gdrive drives-update, до минуты)?"):
+            warn("В gdrive не подключён диск webpub. Выполните  gdrive drives-update")
             return 1
         rc = run_drives_update(gd)
         try:
             scopes = {s.get("name") for s in gdrive_whoami(gd).get("scopes") or []}
         except (OSError, ValueError):
             scopes = set()
-        if "web" not in scopes:
-            warn(f"Диск web так и не подключился (gdrive drives-update, код {rc}). "
+        if not scopes & set(SCOPE_NAMES):
+            warn(f"Диск webpub так и не подключился (gdrive drives-update, код {rc}). "
                  "Пришлите вывод выше владельцу Web Publisher")
             return 1
-    info("gdrive: диск web подключён")
+    info("gdrive: диск webpub подключён")
     if version is not None and version < GDRIVE_RECOMMENDED:
         warn(f"gdrive {_ver(version)} устарел. Обновите:  gdrive self-update")
     return 0
